@@ -21,10 +21,11 @@ class Connection:
     def __init__(self, database: str, auth_token: str):
         base = database.replace("libsql://", "https://").rstrip("/")
         self.url = f"{base}/v2/pipeline"
-        self.headers = {
+        self.session = requests.Session()
+        self.session.headers.update({
             "Authorization": f"Bearer {auth_token}",
             "Content-Type": "application/json",
-        }
+        })
 
     def execute(self, sql: str, args=None):
         payload = {
@@ -39,7 +40,7 @@ class Connection:
                 {"type": "close"},
             ]
         }
-        res = requests.post(self.url, headers=self.headers, json=payload, timeout=30)
+        res = self.session.post(self.url, json=payload, timeout=30)
         res.raise_for_status()
         data = res.json()
 
