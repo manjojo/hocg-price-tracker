@@ -8,7 +8,7 @@ force_recheck는 목록이 몇 개든 official_id=1부터 한 번만 훑으면�
 """
 
 import os
-import libsql
+import turso_http as libsql
 from scrape_official import force_recheck
 
 conn = libsql.connect(

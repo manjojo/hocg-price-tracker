@@ -10,7 +10,7 @@
 """
 
 import os
-import libsql
+import turso_http as libsql
 
 conn = libsql.connect(
     database=os.environ["TURSO_URL"],

@@ -6,7 +6,7 @@ open.er-api.com: 무료, API 키 불필요, 하루 1회 자동 갱신.
 import os
 import datetime
 import requests
-import libsql
+import turso_http as libsql
 
 
 def fetch_jpy_krw_rate() -> float:
