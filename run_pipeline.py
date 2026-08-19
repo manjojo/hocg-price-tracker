@@ -33,7 +33,10 @@ if __name__ == "__main__":
     save_scrape_result(conn, data)
 
     print("=== 2단계: 공식 사이트 신규 카드 마스터정보 수집 ===")
-    scan_new_cards(conn)
+    try:
+        scan_new_cards(conn)
+    except SystemExit:
+        print("경고: 일부 신규 카드를 못 찾았습니다 (위 로그 참고). 다음 단계는 계속 진행합니다.")
 
     print("=== 3단계: 환율 갱신 ===")
     try:
