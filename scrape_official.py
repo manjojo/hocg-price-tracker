@@ -15,7 +15,7 @@ import sys
 import time
 import requests
 from bs4 import BeautifulSoup
-import libsql
+import turso_http as libsql
 
 BASE = "https://hololive-official-cardgame.com"
 HEADERS = {
@@ -28,13 +28,19 @@ REQUEST_DELAY_SEC = 1.0
 MAX_CONSECUTIVE_MISSES = 30  # 연속 미존재 id가 이 개수 이상이면 스캔 중단
 
 
-def get_needed_card_ids(conn) -> set:
-    """yuyu-tei엔 있는데 card_master엔 아직 없는 card_id 목록"""
+def get_needed_cards(conn) -> set:
+    """yuyu-tei엔 있는데 card_master엔 (card_id, rarity) 조합 자체가 전혀 없는 것들.
+    (같은 card_id+rarity의 '다른 일러스트 변형'을 자동으로 찾는 건 이 스캔의 범위 밖 —
+    그런 경우는 발생을 미리 알고 있을 때 rescan_specific_card()로 수동 처리)
+    """
     rows = conn.execute("""
-        SELECT DISTINCT card_id FROM cards
-        WHERE card_id NOT IN (SELECT card_id FROM card_master)
+        SELECT DISTINCT c.card_id, c.rarity FROM cards c
+        WHERE NOT EXISTS (
+            SELECT 1 FROM card_master cm
+            WHERE cm.card_id = c.card_id AND cm.rarity = c.rarity
+        )
     """).fetchall()
-    return {r[0] for r in rows}
+    return {(r[0], r[1]) for r in rows}
 
 
 def get_scan_start_id(conn) -> int:
@@ -77,6 +83,7 @@ def parse_card_detail(soup: BeautifulSoup, official_id: int):
         "name_jp": name_jp,
         "card_type": card_type,
         "rarity": get_field_text(soup, "レアリティ"),
+        "expansion_text": get_field_text(soup, "収録商品"),
         "image_url": None,
         "color": None,
         "bloom_stage": None,
@@ -136,17 +143,42 @@ def fetch_card_detail(official_id: int):
 
 
 def save_card_master(conn, data: dict):
+    # 같은 (card_id, rarity)인데 expansion_text가 다른(또는 프로모처럼 텍스트는 같아도
+    # official_id가 다른) 기존 row가 있으면, 서로 다른 일러스트가 실제로 존재하는 것.
+    existing = conn.execute(
+        "SELECT expansion_text, official_id FROM card_master WHERE card_id = ? AND rarity = ?",
+        (data["card_id"], data["rarity"]),
+    ).fetchall()
+    for exp_text, off_id in existing:
+        if off_id != data["official_id"]:
+            print(
+                f"  ℹ 안내: {data['card_id']} ({data['rarity']}) 카드가 여러 일러스트로 "
+                f"존재합니다 (official_id={off_id} / {data['official_id']}) — 별도 저장됩니다."
+            )
+
+    # 이 (card_id, rarity) 조합으로 저장되는 첫 row면 대표 판본(is_primary=1)으로 지정.
+    already_exact = conn.execute(
+        "SELECT is_primary FROM card_master WHERE official_id = ?",
+        (data["official_id"],),
+    ).fetchone()
+    if already_exact is not None:
+        is_primary = already_exact[0]
+    else:
+        is_primary = 1 if not existing else 0
+
+    # official_id를 기준으로 upsert (텍스트가 우연히 같아도 official_id가 다르면 별개 row)
     conn.execute("""
         INSERT INTO card_master (
-            card_id, official_id, name_jp, card_type, rarity, image_url,
+            card_id, official_id, name_jp, card_type, rarity, expansion_text, image_url,
             color, bloom_stage, hp_or_life, has_gift, has_collab, has_bloom_effect,
-            support_subtype, is_limited, description_jp, first_seen_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(card_id) DO UPDATE SET
-            official_id=excluded.official_id,
+            support_subtype, is_limited, description_jp, is_primary, first_seen_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(official_id) DO UPDATE SET
+            card_id=excluded.card_id,
             name_jp=excluded.name_jp,
             card_type=excluded.card_type,
             rarity=excluded.rarity,
+            expansion_text=excluded.expansion_text,
             image_url=excluded.image_url,
             color=excluded.color,
             bloom_stage=excluded.bloom_stage,
@@ -159,9 +191,9 @@ def save_card_master(conn, data: dict):
             description_jp=excluded.description_jp
     """, (
         data["card_id"], data["official_id"], data["name_jp"], data["card_type"],
-        data["rarity"], data["image_url"], data["color"], data["bloom_stage"],
+        data["rarity"], data["expansion_text"], data["image_url"], data["color"], data["bloom_stage"],
         data["hp_or_life"], data["has_gift"], data["has_collab"], data["has_bloom_effect"],
-        data["support_subtype"], data["is_limited"], data["description_jp"],
+        data["support_subtype"], data["is_limited"], data["description_jp"], is_primary,
     ))
 
 
@@ -172,8 +204,48 @@ def get_connection():
     )
 
 
+def force_recheck(conn, pairs: list[tuple[str, str]]):
+    """이미 card_master에 있어도 강제로 다시 스캔해서, 같은 (card_id, rarity)의
+    '새로운 일러스트 버전'을 찾는다. 신규 부스터팩 발매로 기존 카드가 다른 일러스트로
+    재록된다는 소식을 미리 알고 있을 때, 그 card_id/rarity 목록을 넣고 실행.
+
+    재록 카드의 official_id가 이미 지나간 스캔 범위 안에 있을 수 있으므로,
+    (이어서 스캔하는 일반 스캔과 달리) 항상 official_id=1부터 전체를 다시 훑는다.
+    시간이 오래 걸릴 수 있음(~전체 스캔과 비슷, 수십 분).
+    """
+    needed = set(pairs)
+    print(f"강제 재탐색 대상 {len(needed)}개: {sorted(needed)}")
+    print("전체 범위(official_id=1부터)를 다시 훑습니다 — 시간이 걸릴 수 있어요.")
+
+    current_id = 1
+    consecutive_misses = 0
+    found_count = 0
+
+    while consecutive_misses < MAX_CONSECUTIVE_MISSES:
+        data = fetch_card_detail(current_id)
+        if data is None:
+            consecutive_misses += 1
+        else:
+            consecutive_misses = 0
+            key = (data["card_id"], data["rarity"])
+            if key in needed:
+                save_card_master(conn, data)
+                conn.commit()
+                found_count += 1
+                print(
+                    f"  저장됨: {data['card_id']} ({data['rarity']}, "
+                    f"수록상품={data['expansion_text']}, official_id={current_id})"
+                )
+                # needed에서 제거하지 않음 -> 같은 card_id+rarity로 여러 일러스트가
+                # 더 있어도 끝까지 계속 찾음 (필요시 Ctrl+C로 중단)
+        current_id += 1
+        time.sleep(REQUEST_DELAY_SEC)
+
+    print(f"강제 재탐색 완료: {found_count}건 저장/갱신")
+
+
 def scan_new_cards(conn):
-    needed = get_needed_card_ids(conn)
+    needed = get_needed_cards(conn)
     if not needed:
         print("신규 카드 없음 (card_master가 cards와 이미 동기화됨)")
         return
@@ -190,7 +262,8 @@ def scan_new_cards(conn):
             consecutive_misses += 1
         else:
             consecutive_misses = 0
-            if data["card_id"] in needed:
+            key = (data["card_id"], data["rarity"])
+            if key in needed:
                 saved = False
                 for attempt in range(3):
                     try:
@@ -203,11 +276,11 @@ def scan_new_cards(conn):
                         time.sleep(2)
                         conn = get_connection()  # 재연결
                 if saved:
-                    needed.remove(data["card_id"])
+                    needed.remove(key)
                     found_count += 1
-                    print(f"  저장됨: {data['card_id']} (official_id={current_id}, type={data['card_type']})")
+                    print(f"  저장됨: {data['card_id']} ({data['rarity']}, official_id={current_id}, type={data['card_type']})")
                 else:
-                    print(f"  저장 실패(3회 재시도 후 포기): {data['card_id']} - 다음 실행 때 다시 시도됨")
+                    print(f"  저장 실패(3회 재시도 후 포기): {key} - 다음 실행 때 다시 시도됨")
         current_id += 1
         time.sleep(REQUEST_DELAY_SEC)
 

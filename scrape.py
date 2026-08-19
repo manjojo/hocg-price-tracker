@@ -49,8 +49,11 @@ def get_all_set_codes() -> list[dict]:
         if not code:
             continue
         label = soup.find("label", {"for": inp.get("id")})
-        name = label.get_text(strip=True) if label else code
-        sets[code] = name  # 모바일/PC 등 중복 체크박스가 있어도 dict라 자동으로 중복 제거됨
+        raw_name = label.get_text(strip=True) if label else code
+        # "[hBP08]バウンサーバウンド" -> "バウンサーバウンド"
+        # 공식 사이트의 収録商品 텍스트와 부분 문자열 매칭에 쓰기 위해 순수 이름만 저장
+        name = re.sub(r"^\[[^\]]+\]", "", raw_name).strip()
+        sets[code] = name or raw_name  # 혹시 다 지워지면 원본 사용
 
     if not sets:
         # 세트를 하나도 못 찾으면 사이트 구조가 바뀌었을 가능성 -> 명시적으로 실패시키기

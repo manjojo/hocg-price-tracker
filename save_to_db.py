@@ -9,7 +9,7 @@ yuyu-tei 스크래핑 결과를 DB에 저장하는 통합 스크립트
  
 import os
 import datetime
-import libsql
+import turso_http as libsql
  
 from scrape import scrape_all  # 기존 yuyu-tei 스크래퍼 재사용
  

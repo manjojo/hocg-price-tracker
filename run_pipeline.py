@@ -9,11 +9,12 @@ GitHub Actions 등 자동화 환경에서 이 파일 하나만 실행하면 됩�
 
 import os
 import sys
-import libsql
+import turso_http as libsql
 
 from scrape import scrape_all
 from save_to_db import save_scrape_result
 from scrape_official import scan_new_cards
+from update_exchange_rate import fetch_jpy_krw_rate, save_exchange_rate
 
 
 def get_connection():
@@ -33,5 +34,12 @@ if __name__ == "__main__":
 
     print("=== 2단계: 공식 사이트 신규 카드 마스터정보 수집 ===")
     scan_new_cards(conn)
+
+    print("=== 3단계: 환율 갱신 ===")
+    try:
+        rate = fetch_jpy_krw_rate()
+        save_exchange_rate(conn, rate)
+    except Exception as e:
+        print(f"환율 갱신 실패 (건너뜀): {e}")
 
     print("=== 파이프라인 전체 완료 ===")
