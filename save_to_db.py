@@ -58,9 +58,9 @@ def insert_price_history(conn, cards: list[dict], scraped_at: str, row_id_map: d
         if card_row_id is None:
             continue
         conn.execute("""
-            INSERT INTO price_history (card_row_id, scraped_at, sell_price, sell_price_prev)
-            VALUES (?, ?, ?, ?)
-        """, (card_row_id, scraped_at, c["sell_price"], c["sell_price_prev"]))
+            INSERT INTO price_history (card_row_id, scraped_at, sell_price, sell_price_prev, stock_raw)
+            VALUES (?, ?, ?, ?, ?)
+        """, (card_row_id, scraped_at, c["sell_price"], c["sell_price_prev"], c.get("stock_raw")))
  
  
 def save_scrape_result(conn, data: dict):
@@ -86,4 +86,3 @@ if __name__ == "__main__":
  
     print("DB 저장 시작...")
     save_scrape_result(conn, data)
- 

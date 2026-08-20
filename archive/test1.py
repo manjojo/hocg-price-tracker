@@ -1,29 +1,25 @@
-"""
-기존 sets.set_name이 '[hBP08]バウンサーバウンド' 형태로 저장돼 있던 걸,
-대괄호 코드 부분을 떼고 순수 이름만 남기도록 갱신.
-(공식 사이트 収録商品 텍스트와의 부분 문자열 매칭에 사용)
-"""
-
 import os
-import re
-import libsql
+import turso_http as libsql
+from scrape_official import force_recheck
 
-conn = libsql.connect(
+conn = turso_http_conn = libsql.connect(
     database=os.environ["TURSO_URL"],
     auth_token=os.environ["TURSO_TOKEN"],
 )
 
-rows = conn.execute("SELECT set_code, set_name FROM sets").fetchall()
+# 아직 card_master에 없는 (card_id, rarity) 전부를 한 번에 처리
+rows = conn.execute("""
+    SELECT DISTINCT c.card_id, c.rarity FROM cards c
+    WHERE NOT EXISTS (
+        SELECT 1 FROM card_master cm
+        WHERE cm.card_id = c.card_id AND cm.rarity = c.rarity
+    )
+""").fetchall()
 
-updated = 0
-for set_code, set_name in rows:
-    clean_name = re.sub(r"^\[[^\]]+\]", "", set_name or "").strip()
-    if clean_name and clean_name != set_name:
-        conn.execute(
-            "UPDATE sets SET set_name = ? WHERE set_code = ?",
-            (clean_name, set_code),
-        )
-        updated += 1
+pairs = [(r[0], r[1]) for r in rows]
+print(f"아직 못 찾은 카드 {len(pairs)}개: {pairs}")
 
-conn.commit()
-print(f"sets 이름 정리 완료: {updated}건 갱신")
+if pairs:
+    force_recheck(conn, pairs)
+else:
+    print("전부 이미 찾은 상태입니다.")
