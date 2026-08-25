@@ -10,6 +10,7 @@ libsql 파이썬 패키지(Rust 네이티브 빌드)가 설치 안 되는 환경
 이렇게 import 한 줄만 바꾸면, 나머지 코드는 그대로 동작합니다.
 """
 
+import time
 import requests
 
 
@@ -40,9 +41,20 @@ class Connection:
                 {"type": "close"},
             ]
         }
-        res = self.session.post(self.url, json=payload, timeout=30)
-        res.raise_for_status()
-        data = res.json()
+
+        last_error = None
+        for attempt in range(4):  # 최대 4번 시도 (첫 시도 + 재시도 3번)
+            try:
+                res = self.session.post(self.url, json=payload, timeout=30)
+                res.raise_for_status()
+                data = res.json()
+                break
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+                last_error = e
+                if attempt < 3:
+                    time.sleep(1.5 * (attempt + 1))  # 점점 더 기다리며 재시도
+                    continue
+                raise last_error
 
         result_item = data["results"][0]
         if result_item["type"] == "error":

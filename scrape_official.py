@@ -28,6 +28,18 @@ REQUEST_DELAY_SEC = 1.0
 MAX_CONSECUTIVE_MISSES = 30  # 연속 미존재 id가 이 개수 이상이면 스캔 중단
 
 
+def _normalize_card_id(card_id: str) -> str:
+    """'hY01-14' -> 'hY01-014' 처럼 끝 숫자를 3자리로 맞춰서 비교용으로 정규화.
+    yuyu-tei와 공식 사이트가 같은 카드를 다른 자릿수로 표기하는 경우가 있어서
+    (예: hY01-14 vs hY01-014) 매칭 시 이 차이를 무시하기 위함.
+    """
+    m = re.match(r"^(.+-)(\d+)$", card_id)
+    if not m:
+        return card_id
+    prefix, num = m.groups()
+    return f"{prefix}{num.zfill(3)}"
+
+
 def get_needed_cards(conn) -> set:
     """yuyu-tei엔 있는데 card_master엔 (card_id, rarity) 조합 자체가 전혀 없는 것들.
     (같은 card_id+rarity의 '다른 일러스트 변형'을 자동으로 찾는 건 이 스캔의 범위 밖 —
@@ -156,7 +168,9 @@ def save_card_master(conn, data: dict):
                 f"존재합니다 (official_id={off_id} / {data['official_id']}) — 별도 저장됩니다."
             )
 
-    # 이 (card_id, rarity) 조합으로 저장되는 첫 row면 대표 판본(is_primary=1)으로 지정.
+    # 이 (card_id, rarity) 조합에 이미 대표 판본(is_primary=1)이 있는지 직접 확인.
+    # (단순히 "다른 row가 있다"가 아니라 "실제로 is_primary=1인 다른 row가 있다"를 확인해야
+    # 안전함 - 과거 데이터 상태와 무관하게 항상 정확히 하나만 유지되도록 자기치유됨)
     already_exact = conn.execute(
         "SELECT is_primary FROM card_master WHERE official_id = ?",
         (data["official_id"],),
@@ -164,7 +178,11 @@ def save_card_master(conn, data: dict):
     if already_exact is not None:
         is_primary = already_exact[0]
     else:
-        is_primary = 1 if not existing else 0
+        other_primary = conn.execute(
+            "SELECT 1 FROM card_master WHERE card_id = ? AND rarity = ? AND is_primary = 1",
+            (data["card_id"], data["rarity"]),
+        ).fetchone()
+        is_primary = 0 if other_primary else 1
 
     # official_id를 기준으로 upsert (텍스트가 우연히 같아도 official_id가 다르면 별개 row)
     conn.execute("""
@@ -214,6 +232,9 @@ def force_recheck(conn, pairs: list[tuple[str, str]]):
     시간이 오래 걸릴 수 있음(~전체 스캔과 비슷, 수십 분).
     """
     needed = set(pairs)
+    # 정규화된 키 -> yuyu-tei 쪽 원래 card_id 표기 매핑 (저장 시 이 표기를 써야
+    # cards.card_id와 정확히 일치해서 프론트엔드 조인이 됨)
+    needed_lookup = {(_normalize_card_id(cid), rarity): cid for cid, rarity in pairs}
     print(f"강제 재탐색 대상 {len(needed)}개: {sorted(needed)}")
     print("전체 범위(official_id=1부터)를 다시 훑습니다 — 시간이 걸릴 수 있어요.")
 
@@ -227,8 +248,9 @@ def force_recheck(conn, pairs: list[tuple[str, str]]):
             consecutive_misses += 1
         else:
             consecutive_misses = 0
-            key = (data["card_id"], data["rarity"])
-            if key in needed:
+            norm_key = (_normalize_card_id(data["card_id"]), data["rarity"])
+            if norm_key in needed_lookup:
+                data["card_id"] = needed_lookup[norm_key]  # yuyu-tei 표기로 맞춰서 저장
                 save_card_master(conn, data)
                 conn.commit()
                 found_count += 1
@@ -251,6 +273,7 @@ def scan_new_cards(conn):
         return
 
     print(f"신규 카드 {len(needed)}개 탐색 시작: {sorted(needed)}")
+    needed_lookup = {(_normalize_card_id(cid), rarity): cid for cid, rarity in needed}
 
     current_id = get_scan_start_id(conn)
     consecutive_misses = 0
@@ -262,8 +285,10 @@ def scan_new_cards(conn):
             consecutive_misses += 1
         else:
             consecutive_misses = 0
-            key = (data["card_id"], data["rarity"])
-            if key in needed:
+            norm_key = (_normalize_card_id(data["card_id"]), data["rarity"])
+            if norm_key in needed_lookup:
+                original_card_id = needed_lookup[norm_key]
+                data["card_id"] = original_card_id  # yuyu-tei 표기로 맞춰서 저장
                 saved = False
                 for attempt in range(3):
                     try:
@@ -275,8 +300,10 @@ def scan_new_cards(conn):
                         print(f"  DB 오류 (재시도 {attempt + 1}/3): {e}")
                         time.sleep(2)
                         conn = get_connection()  # 재연결
+                key = (original_card_id, data["rarity"])
                 if saved:
                     needed.remove(key)
+                    del needed_lookup[norm_key]
                     found_count += 1
                     print(f"  저장됨: {data['card_id']} ({data['rarity']}, official_id={current_id}, type={data['card_type']})")
                 else:
