@@ -14,6 +14,13 @@ import turso_http as libsql
 from scrape import scrape_all  # 기존 yuyu-tei 스크래퍼 재사용
  
  
+def ensure_columns(conn):
+    """cards.image_url 컬럼이 없으면 추가 (여러 번 실행해도 안전)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(cards)").fetchall()}
+    if "image_url" not in cols:
+        conn.execute("ALTER TABLE cards ADD COLUMN image_url TEXT")
+
+
 def upsert_sets(conn, sets: list[dict], scraped_at: str):
     for s in sets:
         conn.execute("""
@@ -33,13 +40,14 @@ def upsert_cards(conn, cards: list[dict], scraped_at: str) -> dict:
         if c["product_id"] is None or c["card_id"] is None:
             continue  # 파싱 실패한 항목은 건너뜀
         conn.execute("""
-            INSERT INTO cards (product_id, set_code, card_id, name, rarity, first_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO cards (product_id, set_code, card_id, name, rarity, image_url, first_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(product_id, set_code) DO UPDATE SET
                 card_id=excluded.card_id,
                 name=excluded.name,
-                rarity=excluded.rarity
-        """, (c["product_id"], c["set_code"], c["card_id"], c["name"], c["rarity"], scraped_at))
+                rarity=excluded.rarity,
+                image_url=COALESCE(excluded.image_url, cards.image_url)
+        """, (c["product_id"], c["set_code"], c["card_id"], c["name"], c["rarity"], c.get("image_url"), scraped_at))
  
         row = conn.execute(
             "SELECT id FROM cards WHERE product_id = ? AND set_code = ?",
@@ -66,6 +74,7 @@ def insert_price_history(conn, cards: list[dict], scraped_at: str, row_id_map: d
 def save_scrape_result(conn, data: dict):
     scraped_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
  
+    ensure_columns(conn)
     upsert_sets(conn, data["sets"], scraped_at)
     row_id_map = upsert_cards(conn, data["cards"], scraped_at)
     insert_price_history(conn, data["cards"], scraped_at, row_id_map)

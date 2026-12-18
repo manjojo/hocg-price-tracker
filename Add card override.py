@@ -31,6 +31,18 @@ def get_card_row_id(product_id: int, set_code: str):
 MAPPING = [
     (10009, "promo-hbp10", 198),  # hBP01-076 P Vジャンプ2024年11月
     (10016, "promo-hbp10", 182),  # hBP01-076 P ベーシックPRパック vol.1
+    (10276, "promo-hbp10", 2686), # hBP01-104 P
+    (10277, "promo-hbp10", 2687), # hBP01-104 P
+    (10278, "promo-hbp10", 2688), # hBP01-104 P
+    (10279, "promo-hbp10", 2689), # hBP01-104 P
+    (10280, "promo-hbp10", 2690), # hBP01-104 P
+    (10281, "promo-hbp10", 2691), # hBP01-104 P
+    (10062, "promo-hbp10", 504), # hBP02-054 P
+    (10167, "promo-hbp10", 1737), # hBP02-054 P
+    (10081, "promo-hbp10", 853), # hBP03-057 P
+    (10091, "promo-hbp10", 1110), # hBP04-008 P
+    (10067, "promo-hsd10", 2202), # hSD14-010 P
+    (10071, "promo-hsd10", 2470), # hSD14-010 P
 ]
 # ==========================================
 

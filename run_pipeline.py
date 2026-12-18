@@ -14,6 +14,8 @@ import turso_http as libsql
 from scrape import scrape_all
 from save_to_db import save_scrape_result
 from scrape_official import scan_new_cards
+from official_sets import sync_official_sets
+from match_cards import run_matching
 from update_exchange_rate import fetch_jpy_krw_rate, save_exchange_rate
 
 
@@ -37,6 +39,18 @@ if __name__ == "__main__":
         scan_new_cards(conn)
     except SystemExit:
         print("경고: 일부 신규 카드를 못 찾았습니다 (위 로그 참고). 다음 단계는 계속 진행합니다.")
+
+    print("=== 2-2단계: 공식 사이트 세트별 목록 동기화 (세트 소속·일러스트 구분) ===")
+    try:
+        sync_official_sets(conn, max_new=300)   # 한 번에 새 판본 300개까지, 나머지는 다음 실행 때 이어서
+    except Exception as e:
+        print(f"공식 세트 동기화 실패 (건너뜀, 다음 실행 때 다시 시도): {e}")
+
+    print("=== 2-3단계: 유유테이 상품 ↔ 공식 판본 연결 ===")
+    try:
+        run_matching(conn)   # 이미지 유사도(--images)는 Pillow 필요 → PC에서 match_cards.py --images 로 따로 실행
+    except Exception as e:
+        print(f"판본 연결 실패 (건너뜀, 사이트는 기존 방식으로 표시): {e}")
 
     print("=== 3단계: 환율 갱신 ===")
     try:

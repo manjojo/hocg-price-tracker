@@ -111,6 +111,11 @@ def fetch_set_cards(set_code: str) -> list[dict]:
         stock_el = item.select_one("label.cart_sell_zaiko")
         stock_raw = stock_el.get_text(strip=True).replace("在庫", "").replace(":", "").strip() if stock_el else None
 
+        # 카드 이미지 (유유테이 썸네일). 'noimage'(사진 준비 중)는 모두 같은 그림이라 비교에 못 쓰므로 비움.
+        # 공식 판본과 이미지 유사도로 짝지을 때 쓴다 (같은 번호·레어도 일러 변형 구분용)
+        src = img.get("src", "") if img else ""
+        image_url = None if (not src or "noimage" in src) else src
+
         cards.append({
             "product_id": product_id,
             "card_id": card_id,
@@ -120,6 +125,7 @@ def fetch_set_cards(set_code: str) -> list[dict]:
             "sell_price": sell_price,
             "sell_price_prev": sell_price_prev,
             "stock_raw": stock_raw,
+            "image_url": image_url,
         })
 
     return cards
